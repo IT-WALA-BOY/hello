@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Goal Alarm</string>
+    <color name="ink">#0E1116</color>
+    <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ink</item>
+    </style>
+</resources>
