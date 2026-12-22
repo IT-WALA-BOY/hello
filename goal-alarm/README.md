@@ -1,7 +1,7 @@
 # Goal Alarm
 
-Android app that rings every 3 hours. The alarm turns off only after 2 minutes
-of typing your goal, with at least 3 correct entries.
+Android app that rings every 3 hours. To turn it off, type your goal the number
+of times you chose (3 by default), then tap OK.
 
 - Build: `./gradlew assembleRelease` (JDK 17+, Android SDK 35)
 - Test: `./gradlew testDebugUnitTest` (also saves screenshots to `app/build/screens`)

@@ -44,21 +44,22 @@ class LogicTest {
         repeat(secs) { t += 1000; input(t); tick(t, false) }
         return t
     }
-    @Test fun needsBothTimeAndReps() {
-        val m = SessionMachine("g", 0, false, 0); m.start(0)
-        val t = m.type(0, 130)
-        assertEquals(Phase.TYPING, m.phase)
-        m.rep(t); m.rep(t); assertEquals(Phase.TYPING, m.phase)
-        m.rep(t); assertEquals(Phase.COMPLETED, m.phase)
+    @Test fun okWorksOnlyAfterTheChosenCount() {
+        for (target in listOf(1, 3, 5)) {
+            val m = SessionMachine("g", target, 0, false, 0); m.start(0)
+            repeat(target - 1) { m.rep(1) }
+            m.confirm(); assertEquals(Phase.TYPING, m.phase)
+            m.rep(1); assertEquals(Phase.TYPING, m.phase)
+            m.confirm(); assertEquals(Phase.COMPLETED, m.phase)
+        }
     }
-    @Test fun repsAloneAreNotEnough() {
-        val m = SessionMachine("g", 0, false, 0); m.start(0)
-        repeat(9) { m.rep(1) }
-        m.type(1, 119); assertEquals(Phase.TYPING, m.phase)
-        m.type(119_001, 1); assertEquals(Phase.COMPLETED, m.phase)
+    @Test fun leavingOrIdlingAfterTypingDoesNotRingAgain() {
+        fun typed() = SessionMachine("g", 1, 0, false, 0).apply { start(0); rep(0) }
+        assertEquals(Phase.COMPLETED, typed().apply { leave(1) }.phase)
+        assertEquals(Phase.COMPLETED, typed().apply { tick(20_000, false) }.phase)
     }
     @Test fun idleAndLeavingRingAgainButKeepProgress() {
-        val m = SessionMachine("g", 0, false, 0); m.start(0); m.rep(0)
+        val m = SessionMachine("g", 3, 0, false, 0); m.start(0); m.rep(0)
         var t = m.type(0, 10)
         repeat(20) { t += 1000; m.tick(t, false) }
         assertEquals(Phase.RINGING, m.phase); assertEquals(1, m.reps)
@@ -66,13 +67,13 @@ class LogicTest {
     }
     @Test fun ignoredRetriesOnceThenMissed() {
         fun ignored(attempt: Int, test: Boolean) =
-            SessionMachine("g", attempt, test, 0).apply { tick(300_000, false) }.phase
+            SessionMachine("g", 3, attempt, test, 0).apply { tick(300_000, false) }.phase
         assertEquals(Phase.RETRY_LATER, ignored(0, false))
         assertEquals(Phase.MISSED, ignored(1, false))
         assertEquals(Phase.MISSED, ignored(0, true))
     }
     @Test fun callFreezesTimers() {
-        val m = SessionMachine("g", 0, false, 0)
+        val m = SessionMachine("g", 3, 0, false, 0)
         m.tick(600_000, true); assertEquals(Phase.RINGING, m.phase)
         m.tick(899_000, false); assertEquals(Phase.RINGING, m.phase)
         m.tick(900_000, false); assertEquals(Phase.RETRY_LATER, m.phase)

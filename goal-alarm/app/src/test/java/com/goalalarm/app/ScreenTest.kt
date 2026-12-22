@@ -33,23 +33,25 @@ class ScreenTest {
     }
 
     @Test fun alarmFlow() {
-        Live.machine = SessionMachine(goal, 0, false, android.os.SystemClock.elapsedRealtime())
+        Live.machine = SessionMachine(goal, 3, 0, false, android.os.SystemClock.elapsedRealtime())
         Live.publish()
         rule.setContent { val s by Live.ui.collectAsState(); AppTheme { AlarmScreen(s!!, "Next alarm at 5:00 PM") {} } }
         shot("1-ringing")
-        rule.onNodeWithText("Start my 2 minutes").performClick()
+        rule.onNodeWithText("Type my goal").performClick()
         val field = rule.onNodeWithTag("goal")
         field.performTextInput(goal)
         rule.onNodeWithText("No pasting. Type it word by word.").assertExists()
         assertEquals(0, Live.machine!!.reps)
-        repeat(3) { goal.split(" ").forEachIndexed { i, w -> field.performTextInput(if (i == 0) w else " $w") } }
-        assertEquals(3, Live.machine!!.reps)
-        field.performTextInput("I run")
+        repeat(2) { goal.split(" ").forEachIndexed { i, w -> field.performTextInput(if (i == 0) w else " $w") } }
+        assertEquals(2, Live.machine!!.reps)
+        field.performTextInput("I")
+        field.performTextInput(" run")
         shot("2-typing")
-        Live.act { repeat(119) { n -> input(it + n * 1000L); tick(it + n * 1000L, false) } }
-        Live.act { input(it + 125_000); tick(it + 125_000, false) }
-        rule.onNodeWithText("Done. 3 times.").assertExists()
-        shot("3-done")
+        goal.split(" ").drop(2).forEach { field.performTextInput(" $it") }
+        shot("3-ok")
+        rule.onNodeWithText("OK, turn off alarm").performClick()
+        rule.onNodeWithText("Alarm off").assertExists()
+        assertEquals(Phase.COMPLETED, Live.machine!!.phase)
     }
 
     private fun home(goal: String, needs: List<Need>) = HomeState(
@@ -58,17 +60,22 @@ class ScreenTest {
     )
 
     @Test fun homeScreen() {
-        rule.setContent { AppTheme { MainScreen(home(goal, listOf(Need("Let it appear on top", "Opens the pop-up even while you use another app.") {})), { _, _ -> }, {}, {}, {}) } }
-        shot("4-home")
+        rule.setContent { AppTheme { MainScreen(home(goal, listOf(Need("Let it appear on top", "Opens the pop-up even while you use another app.") {})), { _, _, _ -> }, {}, {}, {}) } }
+        shot("4-permission")
+        rule.onNodeWithText("Not now").performClick()
+        shot("5-home")
     }
 
     @Test fun setupScreen() {
         var saved = ""
-        rule.setContent { AppTheme { MainScreen(home("", emptyList()), { g, _ -> saved = g }, {}, {}, {}) } }
+        var times = 0
+        rule.setContent { AppTheme { MainScreen(home("", emptyList()), { g, _, n -> saved = g; times = n }, {}, {}, {}) } }
         rule.onNodeWithText("Save and turn on").assertIsNotEnabled()
         rule.onNode(hasSetTextAction()).performTextInput(goal)
-        shot("5-setup")
+        rule.onAllNodesWithText("+")[2].performScrollTo().performClick()
+        shot("6-setup")
         rule.onNodeWithText("Save and turn on").performScrollTo().performClick()
         assertEquals(goal, saved)
+        assertEquals(4, times)
     }
 }

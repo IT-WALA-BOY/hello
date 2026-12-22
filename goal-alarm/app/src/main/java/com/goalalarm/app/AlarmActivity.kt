@@ -69,7 +69,7 @@ fun AlarmScreen(s: Snapshot, next: String?, close: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         when (s.phase) {
             Phase.RINGING -> Ringing(s)
-            Phase.TYPING -> Typing(s)
+            Phase.TYPING -> if (s.reps >= s.target) Typed(s) else Typing(s)
             else -> Finished(s, next, close)
         }
     }
@@ -84,11 +84,11 @@ private fun ColumnScope.Ringing(s: Snapshot) {
         Text(s.goal, fontSize = 34.sp, lineHeight = 42.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         Spacer(Modifier.height(20.dp))
         Text(
-            if (s.activeMs > 0) "You stopped. ${clock(s.activeMs)} left." else "Type it. See yourself already having it.",
+            if (s.reps > 0) "${s.target - s.reps} more to go." else "Type it. See yourself already having it.",
             color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
         )
     }
-    BigButton(if (s.activeMs > 0) "Keep going" else "Start my 2 minutes") { Live.act { start(it) } }
+    BigButton(if (s.reps > 0) "Keep going" else "Type my goal") { Live.act { start(it) } }
     Spacer(Modifier.height(8.dp))
     EmergencyExit()
 }
@@ -139,11 +139,11 @@ private fun ColumnScope.Typing(s: Snapshot) {
     LaunchedEffect(Unit) { focus.requestFocus() }
 
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-        Text(clock(s.activeMs), Modifier.weight(1f), fontSize = 48.sp, fontWeight = FontWeight.Bold)
-        Text("${s.reps} of ${SessionMachine.MIN_REPS}", fontSize = 20.sp, color = MaterialTheme.colorScheme.primary)
+        Text("${s.reps} of ${s.target}", Modifier.weight(1f), fontSize = 48.sp, fontWeight = FontWeight.Bold)
+        Text("typed", fontSize = 20.sp, color = MaterialTheme.colorScheme.primary)
     }
     LinearProgressIndicator(
-        progress = { (s.activeMs.toFloat() / SessionMachine.SESSION_MS).coerceIn(0f, 1f) },
+        progress = { s.reps.toFloat() / s.target },
         modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
     )
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
@@ -173,7 +173,6 @@ private fun ColumnScope.Typing(s: Snapshot) {
         Text(
             when {
                 pasted -> "No pasting. Type it word by word."
-                s.activeMs >= SessionMachine.SESSION_MS -> "Time's up. Finish ${SessionMachine.MIN_REPS} full entries to stop the alarm."
                 else -> "It clears each time you get it right. Stop for 20 seconds and the alarm rings again."
             },
             Modifier.padding(top = 8.dp), fontSize = 14.sp,
@@ -183,9 +182,22 @@ private fun ColumnScope.Typing(s: Snapshot) {
 }
 
 @Composable
+private fun ColumnScope.Typed(s: Snapshot) {
+    Column(Modifier.weight(1f), Arrangement.Center, Alignment.CenterHorizontally) {
+        Text(s.goal, fontSize = 34.sp, lineHeight = 42.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(20.dp))
+        Text(
+            if (s.target == 1) "Typed once. You're done." else "Typed ${s.target} times. You're done.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+        )
+    }
+    BigButton("OK, turn off alarm") { Live.act { confirm() } }
+}
+
+@Composable
 private fun ColumnScope.Finished(s: Snapshot, next: String?, close: () -> Unit) {
     val (title, body) = when (s.phase) {
-        Phase.COMPLETED -> "Done. ${s.reps} times." to "Hold the picture for a moment: you already have it."
+        Phase.COMPLETED -> "Alarm off" to "Hold the picture for a moment: you already have it."
         Phase.RETRY_LATER -> "Not started" to "It will ring once more in 10 minutes."
         Phase.SKIPPED -> "Skipped" to "Logged as skipped."
         else -> "Missed" to "No session this time."
@@ -198,9 +210,4 @@ private fun ColumnScope.Finished(s: Snapshot, next: String?, close: () -> Unit) 
         else if (next != null) Text(next, Modifier.padding(top = 12.dp))
     }
     BigButton("Close", onClick = close)
-}
-
-fun clock(activeMs: Long): String {
-    val left = ((SessionMachine.SESSION_MS - activeMs).coerceAtLeast(0) + 999) / 1000
-    return "%d:%02d".format(left / 60, left % 60)
 }

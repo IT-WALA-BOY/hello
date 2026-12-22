@@ -52,12 +52,20 @@ class AlarmFlowTest {
         assertEquals("next slot is queued while ringing", 1, alarms().size)
         val note = shadowOf(ctx.getSystemService(NotificationManager::class.java)).allNotifications.single()
         assertNotNull(note.fullScreenIntent)
+        assertEquals("Type goal to turn off", note.actions.single().title)
+        val notes = ctx.getSystemService(NotificationManager::class.java)
+        assertEquals(NotificationManager.IMPORTANCE_HIGH, notes.getNotificationChannel(note.channelId).importance)
+        notes.cancelAll()
+        advance(6000)
+        assertEquals("a swiped notification comes back", 1, notes.activeNotifications.size)
         assertNotEquals(0L, store.liveSince)
 
         Live.act { start(it) }
-        repeat(125) { Live.act { input(it) }; advance(1000) }
+        repeat(2) { Live.act { rep(it) } }
+        Live.act { confirm() }
         assertEquals(Phase.TYPING, Live.ui.value!!.phase)
-        repeat(3) { Live.act { rep(it) } }
+        Live.act { rep(it) }
+        Live.act { confirm() }
         assertEquals(Phase.COMPLETED, Live.ui.value!!.phase)
         assertNull(Live.machine)
         assertEquals(0L, store.liveSince)

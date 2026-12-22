@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -22,7 +23,7 @@ import android.provider.Settings
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 
-data class Snapshot(val goal: String, val phase: Phase, val reps: Int, val activeMs: Long, val isTest: Boolean)
+data class Snapshot(val goal: String, val phase: Phase, val reps: Int, val target: Int, val isTest: Boolean)
 
 /** The one running session, shared by the service and the alarm screen. Main thread only. */
 object Live {
@@ -30,7 +31,7 @@ object Live {
     val ui = MutableStateFlow<Snapshot?>(null)
     var onChange: (() -> Unit)? = null
 
-    fun publish() { machine?.let { ui.value = Snapshot(it.goal, it.phase, it.reps, it.activeMs, it.isTest) } }
+    fun publish() { machine?.let { ui.value = Snapshot(it.goal, it.phase, it.reps, it.target, it.isTest) } }
 
     fun act(block: SessionMachine.(Long) -> Unit) {
         val m = machine ?: return
@@ -48,6 +49,8 @@ class AlarmService : Service() {
     private var sounding = false
     private var lastPhase: Phase? = null
     private var savedVolume = -1
+    private var ticks = 0
+    private val notes by lazy { getSystemService(NotificationManager::class.java) }
     private val audio by lazy { getSystemService(AudioManager::class.java) }
     @Suppress("DEPRECATION")
     private val vibrator by lazy { getSystemService(Context.VIBRATOR_SERVICE) as Vibrator }
@@ -65,13 +68,7 @@ class AlarmService : Service() {
     override fun onBind(intent: Intent?) = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL, "Goal alarms", NotificationManager.IMPORTANCE_HIGH).apply {
-                setSound(null, null)
-                enableVibration(false)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            }
-        )
+        createChannel(this)
         startForeground(NOTE_ID, note(Phase.RINGING), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         if (Live.machine != null) return START_STICKY // Already ringing; one session at a time.
 
@@ -88,7 +85,7 @@ class AlarmService : Service() {
         wake = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "goalalarm:session").apply { acquire(60 * 60_000L) }
         Live.machine = SessionMachine(
-            store.goal, intent?.getIntExtra(EXTRA_ATTEMPT, 0) ?: 1, test, SystemClock.elapsedRealtime()
+            store.goal, store.reps, intent?.getIntExtra(EXTRA_ATTEMPT, 0) ?: 1, test, SystemClock.elapsedRealtime()
         )
         Live.onChange = ::apply
         Live.publish()
@@ -103,9 +100,11 @@ class AlarmService : Service() {
         val shouldSound = m.phase == Phase.RINGING && !m.inCall
         if (shouldSound) keepLoud()
         if (shouldSound != sounding) if (shouldSound) startSound() else stopSound()
+        val lost = m.phase == Phase.RINGING && ++ticks % 25 == 0 && notes.activeNotifications.none { it.id == NOTE_ID }
+        if (lost) notes.notify(NOTE_ID, note(m.phase)) // Swiped away while still ringing.
         if (m.phase != lastPhase) {
             lastPhase = m.phase
-            getSystemService(NotificationManager::class.java).notify(NOTE_ID, note(m.phase))
+            notes.notify(NOTE_ID, note(m.phase))
             if (m.phase == Phase.RINGING && Settings.canDrawOverlays(this)) {
                 startActivity(Intent(this, AlarmActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
@@ -137,7 +136,7 @@ class AlarmService : Service() {
             Log.e("GoalAlarm", "Alarm sound failed, vibrating only", e)
         }
         val wave = VibrationEffect.createWaveform(longArrayOf(0, 600, 400), 0)
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
+        if (Build.VERSION.SDK_INT >= 33) {
             vibrator.vibrate(wave, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))
         } else {
             @Suppress("DEPRECATION") vibrator.vibrate(wave, attrs)
@@ -172,13 +171,19 @@ class AlarmService : Service() {
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_alarm)
             .setContentTitle(if (ringing) "Time to type your goal" else "Session in progress")
-            .setContentText(if (ringing) "Tap to start your 2 minutes" else "Keep typing to turn the alarm off")
+            .setContentText(if (ringing) "Tap to type it and turn the alarm off" else "Keep typing to turn the alarm off")
             .setCategory(Notification.CATEGORY_ALARM)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setOnlyAlertOnce(!ringing)
             .setContentIntent(open)
-            .apply { if (ringing) setFullScreenIntent(open, true) }
+            .apply {
+                if (ringing) {
+                    setFullScreenIntent(open, true)
+                    addAction(Notification.Action.Builder(null, "Type goal to turn off", open).build())
+                }
+                if (Build.VERSION.SDK_INT >= 31) setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+            }
             .build()
     }
 
@@ -199,7 +204,19 @@ class AlarmService : Service() {
     companion object {
         const val EXTRA_ATTEMPT = "attempt"
         const val EXTRA_AT = "at"
-        private const val CHANNEL = "alarm"
+        const val CHANNEL = "alarm_popup"
         private const val NOTE_ID = 1
+
+        fun createChannel(ctx: Context) {
+            val notes = ctx.getSystemService(NotificationManager::class.java)
+            notes.deleteNotificationChannel("alarm") // v1.0 channel, too quiet to pop up reliably.
+            notes.createNotificationChannel(
+                NotificationChannel(CHANNEL, "Goal alarms", NotificationManager.IMPORTANCE_HIGH).apply {
+                    setSound(null, null) // The service plays the alarm itself.
+                    enableVibration(true)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                }
+            )
+        }
     }
 }

@@ -60,10 +60,12 @@ enum class Phase(val finished: Boolean = false) {
 }
 
 /** The shutoff rules. Times are monotonic milliseconds supplied by the caller. */
-class SessionMachine(val goal: String, val attempt: Int, val isTest: Boolean, now: Long) {
+class SessionMachine(val goal: String, val target: Int, val attempt: Int, val isTest: Boolean, now: Long) {
     var phase = Phase.RINGING; private set
     var reps = 0; private set
-    var activeMs = 0L; private set
+
+    /** Typed enough times. OK turns the alarm off, and so does walking away. */
+    val typed get() = reps >= target
     var inCall = false; private set
     private var ringSince = now
     private var lastInput = now
@@ -79,13 +81,14 @@ class SessionMachine(val goal: String, val attempt: Int, val isTest: Boolean, no
     fun input(now: Long) { if (phase == Phase.TYPING) lastInput = now }
 
     fun rep(now: Long) {
-        if (phase != Phase.TYPING) return
+        if (phase != Phase.TYPING || typed) return
         reps++
         lastInput = now
-        finishIfDone()
     }
 
-    fun leave(now: Long) { if (phase == Phase.TYPING) ring(now) }
+    fun confirm() { if (phase == Phase.TYPING && typed) phase = Phase.COMPLETED }
+
+    fun leave(now: Long) { if (phase == Phase.TYPING) stopTyping(now) }
 
     fun skip() { if (!phase.finished) phase = Phase.SKIPPED }
 
@@ -104,25 +107,22 @@ class SessionMachine(val goal: String, val attempt: Int, val isTest: Boolean, no
                 phase = if (attempt == 0 && !isTest) Phase.RETRY_LATER else Phase.MISSED
             }
         } else if (now - lastInput >= IDLE_MS) {
-            ring(now)
-        } else {
-            activeMs += dt
-            finishIfDone()
+            stopTyping(now)
         }
     }
 
-    private fun ring(now: Long) { phase = Phase.RINGING; ringSince = now }
-
-    private fun finishIfDone() {
-        if (activeMs >= SESSION_MS && reps >= MIN_REPS) phase = Phase.COMPLETED
+    private fun stopTyping(now: Long) {
+        if (typed) return confirm()
+        phase = Phase.RINGING
+        ringSince = now
     }
 
     companion object {
-        const val SESSION_MS = 120_000L
         const val IDLE_MS = 20_000L
         const val RING_MS = 5 * 60_000L
         const val RETRY_MS = 10 * 60_000L
-        const val MIN_REPS = 3
+        const val DEFAULT_REPS = 3
+        const val MAX_REPS = 20
     }
 }
 

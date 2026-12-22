@@ -37,7 +37,7 @@ class Need(val title: String, val why: String, val fix: () -> Unit)
 
 data class HomeState(
     val goal: String, val enabled: Boolean, val schedule: Schedule, val nextAt: Long,
-    val history: List<Session>, val needs: List<Need>,
+    val history: List<Session>, val needs: List<Need>, val reps: Int = SessionMachine.DEFAULT_REPS,
 )
 
 class MainActivity : ComponentActivity() {
@@ -46,13 +46,14 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        AlarmService.createChannel(this)
         setContent {
             AppTheme {
                 state?.let { s ->
                     MainScreen(
                         s,
-                        onSave = { goal, schedule ->
-                            Store.get(this).also { it.goal = goal; it.schedule = schedule; it.enabled = true }
+                        onSave = { goal, schedule, reps ->
+                            Store.get(this).also { it.goal = goal; it.reps = reps; it.schedule = schedule; it.enabled = true }
                             Scheduler.scheduleNextSlot(this)
                             refresh()
                         },
@@ -78,7 +79,7 @@ class MainActivity : ComponentActivity() {
 
     private fun refresh() {
         val s = Store.get(this)
-        state = HomeState(s.goal, s.enabled, s.schedule, s.nextAt, s.history(), needs())
+        state = HomeState(s.goal, s.enabled, s.schedule, s.nextAt, s.history(), needs(), s.reps)
     }
 
     private fun open(action: String, withPackage: Boolean = true) {
@@ -93,7 +94,7 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("BatteryLife")
     private fun needs() = buildList {
         val notes = getSystemService(NotificationManager::class.java)
-        if (!notes.areNotificationsEnabled()) add(Need("Allow notifications", "Needed to show the alarm.") {
+        if (!notes.areNotificationsEnabled()) add(Need("Allow notifications", "Without this, the alarm rings but nothing shows on your screen.") {
             if (Build.VERSION.SDK_INT >= 33 && !getPreferences(Context.MODE_PRIVATE).getBoolean("asked", false)) {
                 getPreferences(Context.MODE_PRIVATE).edit().putBoolean("asked", true).apply()
                 requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
@@ -101,6 +102,11 @@ class MainActivity : ComponentActivity() {
                 Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
             )
         })
+        else if ((notes.getNotificationChannel(AlarmService.CHANNEL)?.importance ?: 4) < NotificationManager.IMPORTANCE_HIGH) add(
+            Need("Turn alarm pop-ups back on", "Set Goal alarms to Alert and allow pop-ups.") {
+                startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName).putExtra(Settings.EXTRA_CHANNEL_ID, AlarmService.CHANNEL))
+            })
         if (Build.VERSION.SDK_INT >= 31 && !Scheduler.canSchedule(this@MainActivity)) add(
             Need("Allow alarms", "Without this nothing can ring.") { open(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM) })
         if (Build.VERSION.SDK_INT >= 34 && !notes.canUseFullScreenIntent()) add(
@@ -120,13 +126,16 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun MainScreen(
-    s: HomeState, onSave: (String, Schedule) -> Unit, onEnabled: (Boolean) -> Unit,
+    s: HomeState, onSave: (String, Schedule, Int) -> Unit, onEnabled: (Boolean) -> Unit,
     onTest: () -> Unit, refresh: () -> Unit,
 ) {
     var screen by remember { mutableStateOf("home") }
+    var skipped by remember { mutableStateOf(emptySet<String>()) }
+    val need = s.needs.firstOrNull { it.title !in skipped }
     BackHandler(enabled = screen != "home") { screen = "home" }
     when {
-        s.goal.isBlank() || screen == "edit" -> Edit(s) { g, sch -> onSave(g, sch); screen = "home" }
+        s.goal.isBlank() || screen == "edit" -> Edit(s) { g, sch, reps -> onSave(g, sch, reps); screen = "home" }
+        need != null -> Permission(need) { skipped = skipped + need.title }
         screen == "history" -> History(s.history) { screen = "home" }
         else -> Home(s, onEnabled, onTest, refresh, { screen = "edit" }, { screen = "history" })
     }
@@ -134,6 +143,17 @@ fun MainScreen(
 
 @Composable
 private fun muted() = MaterialTheme.colorScheme.onSurfaceVariant
+
+@Composable
+private fun Permission(need: Need, skip: () -> Unit) = Column(Modifier.fillMaxSize().padding(24.dp)) {
+    Column(Modifier.weight(1f), Arrangement.Center) {
+        Text("Make sure it always shows up", color = muted())
+        Text(need.title, Modifier.padding(vertical = 12.dp), fontSize = 32.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold)
+        Text(need.why, color = muted())
+    }
+    BigButton("Allow", onClick = need.fix)
+    TextButton(skip, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Not now") }
+}
 
 @Composable
 private fun Home(
@@ -160,7 +180,7 @@ private fun Home(
         }
         Spacer(Modifier.height(24.dp))
         Text(s.goal, fontSize = 32.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold)
-        TextButton(edit, contentPadding = PaddingValues(0.dp)) { Text("Edit goal and times") }
+        TextButton(edit, contentPadding = PaddingValues(0.dp)) { Text("Edit goal, times and typing") }
         Spacer(Modifier.height(20.dp))
         if (s.enabled && s.nextAt > 0) {
             val left = (s.nextAt - now).coerceAtLeast(0) / 1000
@@ -206,9 +226,10 @@ private fun Stat(value: String, label: String) = Column {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Edit(s: HomeState, save: (String, Schedule) -> Unit) {
+private fun Edit(s: HomeState, save: (String, Schedule, Int) -> Unit) {
     var goal by remember { mutableStateOf(s.goal) }
     var sch by remember { mutableStateOf(s.schedule) }
+    var reps by remember { mutableIntStateOf(s.reps) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
         Text("What's your goal?", fontSize = 32.sp, fontWeight = FontWeight.Bold)
         Text("Write it as if you already have it. You'll type this every time.", Modifier.padding(top = 8.dp), color = muted())
@@ -219,8 +240,11 @@ private fun Edit(s: HomeState, save: (String, Schedule) -> Unit) {
             supportingText = { Text("At least ${GoalText.MIN_WORDS} words. ${goal.length}/${GoalText.MAX_CHARS}") },
         )
         Spacer(Modifier.height(20.dp))
-        Stepper("First alarm", sch.startMin) { sch = sch.copy(startMin = it) }
-        Stepper("No alarms after", sch.endMin) { sch = sch.copy(endMin = it) }
+        Stepper("First alarm", time(sch.startMin)) { sch = sch.copy(startMin = (sch.startMin + it * 30 + 1440) % 1440) }
+        Stepper("No alarms after", time(sch.endMin)) { sch = sch.copy(endMin = (sch.endMin + it * 30 + 1440) % 1440) }
+        Stepper("Type it to turn off", if (reps == 1) "1 time" else "$reps times") {
+            reps = (reps + it).coerceIn(1, SessionMachine.MAX_REPS)
+        }
         Text("Ring every", Modifier.padding(top = 12.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(1, 2, 3, 4).forEach { h ->
@@ -228,17 +252,17 @@ private fun Edit(s: HomeState, save: (String, Schedule) -> Unit) {
             }
         }
         Text("Rings at " + sch.slots().joinToString(", ") { time(it) }, Modifier.padding(vertical = 16.dp), color = muted())
-        BigButton("Save and turn on", GoalText.isValid(goal)) { save(goal.trim(), sch) }
+        BigButton("Save and turn on", GoalText.isValid(goal)) { save(goal.trim(), sch, reps) }
     }
 }
 
 @Composable
-private fun Stepper(label: String, min: Int, set: (Int) -> Unit) =
+private fun Stepper(label: String, value: String, step: (Int) -> Unit) =
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
-        TextButton({ set((min + 1410) % 1440) }) { Text("−", fontSize = 24.sp) }
-        Text(time(min), fontWeight = FontWeight.SemiBold)
-        TextButton({ set((min + 30) % 1440) }) { Text("+", fontSize = 24.sp) }
+        TextButton({ step(-1) }) { Text("−", fontSize = 24.sp) }
+        Text(value, fontWeight = FontWeight.SemiBold)
+        TextButton({ step(1) }) { Text("+", fontSize = 24.sp) }
     }
 
 private fun time(min: Int): String {

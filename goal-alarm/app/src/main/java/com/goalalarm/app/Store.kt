@@ -30,6 +30,11 @@ class Store private constructor(ctx: Context) {
             putInt("start", v.startMin); putInt("end", v.endMin); putInt("interval", v.intervalMin)
         }
 
+    /** How many times the goal must be typed to turn the alarm off. */
+    var reps: Int
+        get() = prefs.getInt("reps", SessionMachine.DEFAULT_REPS)
+        set(v) = prefs.edit(commit = true) { putInt("reps", v) }
+
     /** The alarm currently registered with the system. Attempt 1 is a retry. */
     var nextAt: Long
         get() = prefs.getLong("nextAt", 0)
