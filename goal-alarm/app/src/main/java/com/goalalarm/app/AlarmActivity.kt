@@ -7,11 +7,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -21,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.TextToolbar
 import androidx.compose.ui.platform.TextToolbarStatus
@@ -32,7 +29,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Date
-import kotlinx.coroutines.delay
 
 class AlarmActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -42,6 +38,8 @@ class AlarmActivity : ComponentActivity() {
         setContent {
             BackHandler(enabled = Live.machine != null) {} // Back is not a way out.
             val snap by Live.ui.collectAsState()
+            // Turned off: get out of the way at once, back to whatever was open.
+            LaunchedEffect(snap?.phase) { if (snap?.phase == Phase.SKIPPED) finishAndRemoveTask() }
             AppTheme { snap?.let { AlarmScreen(it, nextAlarmText()) { finishAndRemoveTask() } } }
         }
     }
@@ -90,36 +88,9 @@ private fun ColumnScope.Ringing(s: Snapshot) {
     }
     BigButton(if (s.reps > 0) "Keep going" else "Type my goal") { Live.act { start(it) } }
     Spacer(Modifier.height(8.dp))
-    EmergencyExit()
-}
-
-@Composable
-private fun EmergencyExit() {
-    var held by remember { mutableStateOf(false) }
-    var left by remember { mutableIntStateOf(10) }
-    LaunchedEffect(held) {
-        left = 10
-        if (held) {
-            while (left > 0) { delay(1000); left-- }
-            Live.act { skip() }
-        }
-    }
-    Box(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).pointerInput(Unit) {
-            awaitEachGesture {
-                awaitFirstDown()
-                held = true
-                waitForUpOrCancellation()
-                held = false
-            }
-        },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            if (held) "Keep holding: $left" else "Emergency: hold 10 seconds to skip",
-            color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp,
-        )
-    }
+    OutlinedButton(
+        { Live.act { skip() } }, Modifier.fillMaxWidth().heightIn(min = 60.dp), shape = RoundedCornerShape(16.dp),
+    ) { Text("Turn off now", fontSize = 18.sp) }
 }
 
 private object NoToolbar : TextToolbar {

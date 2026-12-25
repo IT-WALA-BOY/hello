@@ -68,6 +68,14 @@ class AlarmService : Service() {
     override fun onBind(intent: Intent?) = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_SKIP) {
+            if (Live.machine != null) Live.act { skip() }
+            else {
+                Store.get(this).liveSince = 0
+                stopSelf()
+            }
+            return START_NOT_STICKY
+        }
         createChannel(this)
         startForeground(NOTE_ID, note(Phase.RINGING), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         if (Live.machine != null) return START_STICKY // Already ringing; one session at a time.
@@ -167,6 +175,9 @@ class AlarmService : Service() {
             this, 4, Intent(this, AlarmActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE,
         )
+        val skip = PendingIntent.getService(
+            this, 5, Intent(this, AlarmService::class.java).setAction(ACTION_SKIP), PendingIntent.FLAG_IMMUTABLE,
+        )
         val ringing = phase == Phase.RINGING
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_alarm)
@@ -180,7 +191,8 @@ class AlarmService : Service() {
             .apply {
                 if (ringing) {
                     setFullScreenIntent(open, true)
-                    addAction(Notification.Action.Builder(null, "Type goal to turn off", open).build())
+                    addAction(Notification.Action.Builder(null, "Turn off now", skip).build())
+                    addAction(Notification.Action.Builder(null, "Type goal", open).build())
                 }
                 if (Build.VERSION.SDK_INT >= 31) setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             }
@@ -204,6 +216,7 @@ class AlarmService : Service() {
     companion object {
         const val EXTRA_ATTEMPT = "attempt"
         const val EXTRA_AT = "at"
+        const val ACTION_SKIP = "com.goalalarm.app.SKIP"
         const val CHANNEL = "alarm_popup"
         private const val NOTE_ID = 1
 

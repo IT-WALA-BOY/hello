@@ -54,6 +54,14 @@ class ScreenTest {
         assertEquals(Phase.COMPLETED, Live.machine!!.phase)
     }
 
+    @Test fun oneTapTurnsItOff() {
+        Live.machine = SessionMachine(goal, 3, 0, false, android.os.SystemClock.elapsedRealtime())
+        Live.publish()
+        rule.setContent { val s by Live.ui.collectAsState(); AppTheme { AlarmScreen(s!!, null) {} } }
+        rule.onNodeWithText("Turn off now").performClick()
+        assertEquals(Phase.SKIPPED, Live.machine!!.phase)
+    }
+
     private fun home(goal: String, needs: List<Need>) = HomeState(
         goal, true, Schedule(), System.currentTimeMillis() + 6_000_000,
         List(2) { Session(System.currentTimeMillis(), System.currentTimeMillis(), 5, "COMPLETED") }, needs,

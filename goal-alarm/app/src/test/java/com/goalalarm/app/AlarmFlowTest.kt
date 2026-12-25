@@ -52,7 +52,7 @@ class AlarmFlowTest {
         assertEquals("next slot is queued while ringing", 1, alarms().size)
         val note = shadowOf(ctx.getSystemService(NotificationManager::class.java)).allNotifications.single()
         assertNotNull(note.fullScreenIntent)
-        assertEquals("Type goal to turn off", note.actions.single().title)
+        assertEquals(listOf("Turn off now", "Type goal"), note.actions.map { it.title })
         val notes = ctx.getSystemService(NotificationManager::class.java)
         assertEquals(NotificationManager.IMPORTANCE_HIGH, notes.getNotificationChannel(note.channelId).importance)
         notes.cancelAll()
@@ -84,6 +84,22 @@ class AlarmFlowTest {
         assertEquals("slot after the retry is a normal one", 0, store.nextAttempt)
         advance(301_000)
         assertEquals("MISSED", store.history().single().status)
+    }
+
+    @Test fun notificationButtonTurnsTheAlarmOffInOneTap() {
+        fire()
+        val notes = ctx.getSystemService(NotificationManager::class.java)
+        val action = shadowOf(notes).allNotifications.single().actions[0]
+        val tapped = shadowOf(action.actionIntent)
+        assertTrue(tapped.isService)
+        service!!.withIntent(tapped.savedIntent).startCommand(0, 2)
+        assertNull(Live.machine)
+        assertEquals(Phase.SKIPPED, Live.ui.value!!.phase)
+        assertEquals("SKIPPED", store.history().single().status)
+        assertEquals(0L, store.liveSince)
+        assertTrue(shadowOf(service!!.get()).isStoppedBySelf)
+        assertEquals("next alarm is still set", 1, alarms().size)
+        assertEquals("and it is not a retry", 0, store.nextAttempt)
     }
 
     @Test fun testAlarmLeavesHistoryAlone() {
